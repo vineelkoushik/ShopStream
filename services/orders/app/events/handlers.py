@@ -16,6 +16,7 @@ def handle_inventory_rejected(event: dict):
     try:
         event_id = event["event_id"]
         order_id = event["order_id"]
+        correlation_id = event.get("correlation_id")
 
         existing_event = (
             db.query(ProcessedEvent)
@@ -45,7 +46,8 @@ def handle_inventory_rejected(event: dict):
                 {
                     "reason": "out_of_stock",
                     "user_id": order.user_id
-                }
+                },
+                correlation_id=correlation_id
             )
 
             publish("order.cancelled", order_id, cancelled_event)
@@ -68,6 +70,7 @@ def handle_payment_completed(event: dict):
     try:
         event_id = event["event_id"]
         order_id = event["order_id"]
+        correlation_id = event.get("correlation_id")
 
         existing_event = (
             db.query(ProcessedEvent)
@@ -98,7 +101,8 @@ def handle_payment_completed(event: dict):
                 {
                     "status": "confirmed",
                     "user_id": order.user_id
-                }
+                },
+                correlation_id=correlation_id
             )
 
             publish("order.confirmed", order_id, confirmed_event)
@@ -121,6 +125,7 @@ def handle_payment_failed(event: dict):
     try:
         event_id = event["event_id"]
         order_id = event["order_id"]
+        correlation_id = event.get("correlation_id")
 
         existing_event = (
             db.query(ProcessedEvent)
@@ -150,7 +155,8 @@ def handle_payment_failed(event: dict):
                 {
                     "reason": "payment_failed",
                     "user_id": order.user_id
-                }
+                },
+                correlation_id=correlation_id
             )
 
             publish("order.cancelled", order_id, cancelled_event)
