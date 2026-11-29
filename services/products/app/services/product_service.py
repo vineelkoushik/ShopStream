@@ -5,6 +5,10 @@ from fastapi import HTTPException
 from app.models import Product, StockReservation, OutboxEvent
 from app.schemas import ProductCreate, ProductUpdate
 from app.events.envelope import build_event
+from app.logging_helper import setup_logging
+
+
+logger = setup_logging("shopstream-products")
 
 
 def get_product(db: Session, product_id: int) -> Product:
@@ -79,6 +83,8 @@ def create_product(db: Session, product_in: ProductCreate) -> Product:
         db.commit()
         db.refresh(new_product)
 
+        logger.info(f"Created product {new_product.id}")
+
         return new_product
 
     except Exception:
@@ -123,6 +129,8 @@ def update_product(
         db.commit()
         db.refresh(product)
 
+        logger.info(f"Updated product {product.id}")
+
         return product
 
     except Exception:
@@ -154,6 +162,8 @@ def delete_product(db: Session, product_id: int):
         )
 
         db.commit()
+
+        logger.info(f"Deleted product {product_id}")
 
     except Exception:
         db.rollback()

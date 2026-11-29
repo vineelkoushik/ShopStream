@@ -1,10 +1,13 @@
-
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
 from app.models import Order, ProcessedEvent
 from app.events.envelope import build_event
 from app.events.producer import publish
+from app.logging_helper import setup_logging
+
+
+logger = setup_logging("shopstream-orders")
 
 
 def handle_inventory_rejected(event: dict):
@@ -12,6 +15,7 @@ def handle_inventory_rejected(event: dict):
 
     try:
         event_id = event["event_id"]
+        order_id = event["order_id"]
 
         existing_event = (
             db.query(ProcessedEvent)
@@ -20,13 +24,8 @@ def handle_inventory_rejected(event: dict):
         )
 
         if existing_event:
-            print(
-                f"Event {event_id} already processed. Skipping.",
-                flush=True
-            )
+            logger.info(f"Event {event_id} already processed. Skipping.")
             return
-
-        order_id = event["order_id"]
 
         order = (
             db.query(Order)
@@ -38,10 +37,7 @@ def handle_inventory_rejected(event: dict):
             order.status = "CANCELLED"
             order.cancel_reason = "Out of stock"
 
-            print(
-                f"Order {order_id} cancelled (out of stock)",
-                flush=True
-            )
+            logger.info(f"Order {order_id} cancelled (out of stock)")
 
             cancelled_event = build_event(
                 "order.cancelled",
@@ -59,6 +55,7 @@ def handle_inventory_rejected(event: dict):
 
     except Exception:
         db.rollback()
+        logger.exception("Failed to handle inventory.rejected event")
         raise
 
     finally:
@@ -70,6 +67,7 @@ def handle_payment_completed(event: dict):
 
     try:
         event_id = event["event_id"]
+        order_id = event["order_id"]
 
         existing_event = (
             db.query(ProcessedEvent)
@@ -78,13 +76,8 @@ def handle_payment_completed(event: dict):
         )
 
         if existing_event:
-            print(
-                f"Event {event_id} already processed. Skipping.",
-                flush=True
-            )
+            logger.info(f"Event {event_id} already processed. Skipping.")
             return
-
-        order_id = event["order_id"]
 
         order = (
             db.query(Order)
@@ -95,9 +88,8 @@ def handle_payment_completed(event: dict):
         if order and order.status == "PENDING":
             order.status = "CONFIRMED"
 
-            print(
-                f"Order {order_id} confirmed (payment completed)",
-                flush=True
+            logger.info(
+                f"Order {order_id} confirmed (payment completed)"
             )
 
             confirmed_event = build_event(
@@ -116,6 +108,7 @@ def handle_payment_completed(event: dict):
 
     except Exception:
         db.rollback()
+        logger.exception("Failed to handle payment.completed event")
         raise
 
     finally:
@@ -127,6 +120,7 @@ def handle_payment_failed(event: dict):
 
     try:
         event_id = event["event_id"]
+        order_id = event["order_id"]
 
         existing_event = (
             db.query(ProcessedEvent)
@@ -135,13 +129,8 @@ def handle_payment_failed(event: dict):
         )
 
         if existing_event:
-            print(
-                f"Event {event_id} already processed. Skipping.",
-                flush=True
-            )
+            logger.info(f"Event {event_id} already processed. Skipping.")
             return
-
-        order_id = event["order_id"]
 
         order = (
             db.query(Order)
@@ -153,10 +142,7 @@ def handle_payment_failed(event: dict):
             order.status = "CANCELLED"
             order.cancel_reason = "Payment failed"
 
-            print(
-                f"Order {order_id} cancelled (payment failed)",
-                flush=True
-            )
+            logger.info(f"Order {order_id} cancelled (payment failed)")
 
             cancelled_event = build_event(
                 "order.cancelled",
@@ -174,6 +160,7 @@ def handle_payment_failed(event: dict):
 
     except Exception:
         db.rollback()
+        logger.exception("Failed to handle payment.failed event")
         raise
 
     finally:
@@ -191,3 +178,6 @@ def route_event(event: dict):
 
     elif event_type == "payment.failed":
         handle_payment_failed(event)
+
+    else:
+        logger.warning(f"Unknown event type: {event_type}")

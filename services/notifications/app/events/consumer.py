@@ -1,4 +1,3 @@
-
 import json
 import signal
 import time
@@ -6,6 +5,10 @@ import time
 from confluent_kafka import Consumer, KafkaError, Producer
 
 from app.config import settings
+from app.logging_helper import correlation_id_var, setup_logging
+
+
+logger = setup_logging("shopstream-notifications")
 
 
 class BaseConsumer:
@@ -28,7 +31,7 @@ class BaseConsumer:
         signal.signal(signal.SIGTERM, self.shutdown)
 
     def shutdown(self, signum, frame):
-        print("Shutting down consumer...", flush=True)
+        logger.info("Shutting down notification consumer")
         self.running = False
 
     def publish_to_dlq(self, msg):
@@ -61,13 +64,12 @@ class BaseConsumer:
         if not delivery_result["delivered"]:
             raise RuntimeError("DLQ delivery was not confirmed")
 
-        print(
-            f"Message successfully published to {dlq_topic}",
-            flush=True,
+        logger.info(
+            f"Message successfully published to {dlq_topic}"
         )
 
     def start(self, handler_func):
-        print("Consumer started. Listening...", flush=True)
+        logger.info("Notification consumer started. Listening...")
 
         try:
             while self.running:
@@ -80,36 +82,48 @@ class BaseConsumer:
                     if msg.error().code() == KafkaError._PARTITION_EOF:
                         continue
 
-                    print(
-                        f"Consumer error: {msg.error()}",
-                        flush=True,
+                    logger.error(
+                        f"Notification consumer error: {msg.error()}"
                     )
                     continue
 
                 event = None
                 success = False
+                context_token = None
 
                 for attempt in range(3):
                     try:
                         event = json.loads(msg.value())
+
+                        context_token = correlation_id_var.set(
+                            event.get("correlation_id") or ""
+                        )
+
                         handler_func(event)
 
                         success = True
                         break
 
-                    except Exception as e:
-                        print(
-                            f"Attempt {attempt + 1} failed: {e}",
-                            flush=True,
+                    except Exception:
+                        logger.exception(
+                            f"Notification event processing attempt "
+                            f"{attempt + 1} failed"
                         )
 
                         if attempt < 2:
                             wait_time = 2 ** attempt
-                            print(
-                                f"Retrying after {wait_time} seconds...",
-                                flush=True,
+
+                            logger.warning(
+                                f"Retrying notification event after "
+                                f"{wait_time} seconds"
                             )
+
                             time.sleep(wait_time)
+
+                    finally:
+                        if context_token is not None:
+                            correlation_id_var.reset(context_token)
+                            context_token = None
 
                 if success:
                     try:
@@ -117,24 +131,22 @@ class BaseConsumer:
                             message=msg,
                             asynchronous=False,
                         )
-                        print(
-                            "Message processed successfully. "
-                            "Offset committed.",
-                            flush=True,
+
+                        logger.info(
+                            "Notification message processed successfully. "
+                            "Offset committed."
                         )
 
-                    except Exception as e:
-                        print(
-                            f"Offset commit failed: {e}",
-                            flush=True,
+                    except Exception:
+                        logger.exception(
+                            "Notification offset commit failed"
                         )
                         self.running = False
                         break
 
                 else:
-                    print(
-                        f"Moving failed message to {msg.topic()}.dlq",
-                        flush=True,
+                    logger.error(
+                        f"Moving failed message to {msg.topic()}.dlq"
                     )
 
                     try:
@@ -145,16 +157,15 @@ class BaseConsumer:
                             asynchronous=False,
                         )
 
-                        print(
-                            "Original offset committed after DLQ delivery.",
-                            flush=True,
+                        logger.info(
+                            "Original notification offset committed "
+                            "after DLQ delivery."
                         )
 
-                    except Exception as e:
-                        print(
-                            f"DLQ handling failed: {e}. "
-                            "Stopping consumer without committing offset.",
-                            flush=True,
+                    except Exception:
+                        logger.exception(
+                            "Notification DLQ handling failed. "
+                            "Stopping consumer without committing offset."
                         )
 
                         self.running = False
@@ -162,4 +173,4 @@ class BaseConsumer:
 
         finally:
             self.consumer.close()
-            print("Consumer closed.", flush=True)
+            logger.info("Notification consumer closed.")

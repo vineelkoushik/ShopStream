@@ -1,8 +1,11 @@
-
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
 from app.models import Notification, ProcessedEvent
+from app.logging_helper import setup_logging
+
+
+logger = setup_logging("shopstream-notifications")
 
 
 def handle_order_confirmed(event: dict):
@@ -14,15 +17,12 @@ def handle_order_confirmed(event: dict):
         if db.query(ProcessedEvent).filter(
             ProcessedEvent.event_id == event_id
         ).first():
-            print(
-                f"Event {event_id} already processed. Skipping.",
-                flush=True
+            logger.info(
+                f"Event {event_id} already processed. Skipping."
             )
             return
 
         order_id = event["order_id"]
-
-        
         user_id = event["data"]["user_id"]
 
         notification = Notification(
@@ -37,14 +37,17 @@ def handle_order_confirmed(event: dict):
 
         db.commit()
 
-        print(
+        logger.info(
             f"Notification sent for confirmed order {order_id}, "
-            f"user {user_id}",
-            flush=True
+            f"user {user_id}"
         )
 
     except Exception:
         db.rollback()
+        logger.exception(
+            f"Failed to process confirmed order event "
+            f"{event.get('event_id')}"
+        )
         raise
 
     finally:
@@ -60,15 +63,12 @@ def handle_order_cancelled(event: dict):
         if db.query(ProcessedEvent).filter(
             ProcessedEvent.event_id == event_id
         ).first():
-            print(
-                f"Event {event_id} already processed. Skipping.",
-                flush=True
+            logger.info(
+                f"Event {event_id} already processed. Skipping."
             )
             return
 
         order_id = event["order_id"]
-
-        
         user_id = event["data"]["user_id"]
 
         notification = Notification(
@@ -83,14 +83,17 @@ def handle_order_cancelled(event: dict):
 
         db.commit()
 
-        print(
+        logger.info(
             f"Notification sent for cancelled order {order_id}, "
-            f"user {user_id}",
-            flush=True
+            f"user {user_id}"
         )
 
     except Exception:
         db.rollback()
+        logger.exception(
+            f"Failed to process cancelled order event "
+            f"{event.get('event_id')}"
+        )
         raise
 
     finally:
@@ -105,3 +108,8 @@ def route_event(event: dict):
 
     elif event_type == "order.cancelled":
         handle_order_cancelled(event)
+
+    else:
+        logger.warning(
+            f"Unsupported notification event type: {event_type}"
+        )

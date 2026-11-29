@@ -1,17 +1,21 @@
 import time
 import json
-from datetime import datetime, timezone
 
+from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
 from app.models import OutboxEvent
 from app.events.producer import producer
+from app.logging_helper import correlation_id_var, setup_logging
+
+
+logger = setup_logging("shopstream-products")
 
 
 def relay():
-    print("Product Outbox Relay started. Polling every 1 second...", flush=True)
+    logger.info("Product Outbox Relay started. Polling every 1 second...")
 
     while True:
         db: Session = SessionLocal()
@@ -61,13 +65,22 @@ def relay():
 
             db.commit()
 
-            print(
-                f"Published {len(events)} product events from outbox",
-                flush=True
-            )
+            for event in events:
+                payload = event.payload or {}
+                token = correlation_id_var.set(
+                    payload.get("correlation_id") or ""
+                )
+
+                try:
+                    logger.info(
+                        f"Published outbox event {event.id} "
+                        f"to {event.topic}"
+                    )
+                finally:
+                    correlation_id_var.reset(token)
 
         except Exception as e:
-            print(f"Product Outbox Relay error: {e}", flush=True)
+            logger.error(f"Product Outbox Relay error: {e}")
             db.rollback()
 
         finally:
@@ -78,4 +91,3 @@ def relay():
 
 if __name__ == "__main__":
     relay()
-

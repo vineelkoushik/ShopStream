@@ -1,4 +1,3 @@
-
 import json
 import signal
 import time
@@ -6,6 +5,10 @@ import time
 from confluent_kafka import Consumer, KafkaError, Producer
 
 from app.config import settings
+from app.logging_helper import correlation_id_var, setup_logging
+
+
+logger = setup_logging("shopstream-payments")
 
 
 class BaseConsumer:
@@ -28,7 +31,7 @@ class BaseConsumer:
         signal.signal(signal.SIGTERM, self.shutdown)
 
     def shutdown(self, signum, frame):
-        print("Shutting down consumer...", flush=True)
+        logger.info("Shutting down consumer")
         self.running = False
 
     def publish_to_dlq(self, msg):
@@ -61,13 +64,10 @@ class BaseConsumer:
         if not delivery_result["delivered"]:
             raise RuntimeError("DLQ delivery was not confirmed")
 
-        print(
-            f"Message successfully published to {dlq_topic}",
-            flush=True,
-        )
+        logger.info(f"Message successfully published to {dlq_topic}")
 
     def start(self, handler_func):
-        print("Consumer started. Listening...", flush=True)
+        logger.info("Consumer started. Listening")
 
         try:
             while self.running:
@@ -80,86 +80,87 @@ class BaseConsumer:
                     if msg.error().code() == KafkaError._PARTITION_EOF:
                         continue
 
-                    print(
-                        f"Consumer error: {msg.error()}",
-                        flush=True,
-                    )
+                    logger.error(f"Consumer error: {msg.error()}")
                     continue
 
                 event = None
                 success = False
+                correlation_token = None
 
-                for attempt in range(3):
-                    try:
-                        event = json.loads(msg.value())
-                        handler_func(event)
+                try:
+                    for attempt in range(3):
+                        try:
+                            event = json.loads(msg.value())
 
-                        success = True
-                        break
+                            if correlation_token is None:
+                                correlation_token = correlation_id_var.set(
+                                    event.get("correlation_id", "")
+                                )
 
-                    except Exception as e:
-                        print(
-                            f"Attempt {attempt + 1} failed: {e}",
-                            flush=True,
-                        )
+                            handler_func(event)
 
-                        if attempt < 2:
-                            wait_time = 2 ** attempt
-                            print(
-                                f"Retrying after {wait_time} seconds...",
-                                flush=True,
+                            success = True
+                            break
+
+                        except Exception as e:
+                            logger.exception(
+                                f"Attempt {attempt + 1} failed"
                             )
-                            time.sleep(wait_time)
 
-                if success:
-                    try:
-                        self.consumer.commit(
-                            message=msg,
-                            asynchronous=False,
-                        )
-                        print(
-                            "Message processed successfully. "
-                            "Offset committed.",
-                            flush=True,
-                        )
+                            if attempt < 2:
+                                wait_time = 2 ** attempt
+                                logger.info(
+                                    f"Retrying after {wait_time} seconds"
+                                )
+                                time.sleep(wait_time)
 
-                    except Exception as e:
-                        print(
-                            f"Offset commit failed: {e}",
-                            flush=True,
-                        )
-                        self.running = False
-                        break
+                    if success:
+                        try:
+                            self.consumer.commit(
+                                message=msg,
+                                asynchronous=False,
+                            )
 
-                else:
-                    print(
-                        f"Moving failed message to {msg.topic()}.dlq",
-                        flush=True,
-                    )
+                            logger.info(
+                                "Message processed successfully. "
+                                "Offset committed."
+                            )
 
-                    try:
-                        self.publish_to_dlq(msg)
+                        except Exception:
+                            logger.exception("Offset commit failed")
+                            self.running = False
+                            break
 
-                        self.consumer.commit(
-                            message=msg,
-                            asynchronous=False,
+                    else:
+                        logger.error(
+                            f"Moving failed message to {msg.topic()}.dlq"
                         )
 
-                        print(
-                            "Original offset committed after DLQ delivery.",
-                            flush=True,
-                        )
+                        try:
+                            self.publish_to_dlq(msg)
 
-                    except Exception as e:
-                        print(
-                            f"DLQ handling failed: {e}. "
-                            "Stopping consumer without committing offset.",
-                            flush=True,
-                        )
+                            self.consumer.commit(
+                                message=msg,
+                                asynchronous=False,
+                            )
 
-                        self.running = False
-                        break
+                            logger.info(
+                                "Original offset committed after DLQ delivery"
+                            )
+
+                        except Exception:
+                            logger.exception(
+                                "DLQ handling failed. "
+                                "Stopping consumer without committing offset."
+                            )
+
+                            self.running = False
+                            break
+
+                finally:
+                    if correlation_token is not None:
+                        correlation_id_var.reset(correlation_token)
 
         finally:
             self.consumer.close()
-            print("Consumer closed.", flush=True)
+            logger.info("Consumer closed")

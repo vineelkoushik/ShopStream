@@ -1,6 +1,3 @@
-
-import logging
-
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
@@ -13,9 +10,10 @@ from app.cache import (
     set_cached_product,
     invalidate_product
 )
+from app.logging_helper import setup_logging
 
 
-logger = logging.getLogger(__name__)
+logger = setup_logging("shopstream-products")
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -35,17 +33,17 @@ def read_product(product_id: int, db: Session = Depends(get_db)):
     cached = get_cached_product(product_id)
 
     if cached:
-        logger.info("CACHE HIT: product:%s", product_id)
+        logger.info(f"CACHE HIT: product:{product_id}")
         return cached
 
-    logger.info("CACHE MISS: product:%s", product_id)
+    logger.info(f"CACHE MISS: product:{product_id}")
 
     product = product_service.get_product(db, product_id)
 
     product_data = ProductOut.model_validate(product).model_dump()
     set_cached_product(product_id, product_data)
 
-    logger.info("CACHE SET: product:%s", product_id)
+    logger.info(f"CACHE SET: product:{product_id}")
 
     return product
 
@@ -69,7 +67,7 @@ def update_product(
     product = product_service.update_product(db, product_id, product_in)
 
     invalidate_product(product_id)
-    logger.info("CACHE INVALIDATED: product:%s", product_id)
+    logger.info(f"CACHE INVALIDATED: product:{product_id}")
 
     return product
 
@@ -83,4 +81,4 @@ def delete_product(
     product_service.delete_product(db, product_id)
 
     invalidate_product(product_id)
-    logger.info("CACHE INVALIDATED: product:%s", product_id)
+    logger.info(f"CACHE INVALIDATED: product:{product_id}")
